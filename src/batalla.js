@@ -1,0 +1,56 @@
+// Modo batalla: arenas para pelear los tres contra todos (se eligen desde «Batalla» en el menú
+// principal). Mismo formato que los niveles (ver la leyenda en levels.js), pero sin puertas: cada
+// uno empieza con su orbe y gana la ronda el último que quede en pie. Los charcos son refugio para
+// su dueño y trampa para los demás.
+const BATTLE_ARENAS = [
+  {
+    name: "El patio del templo",
+    theme: "temple",
+    hint: "¡Todos contra todos! Disparen con S, ↓ o K. Tu charco es tu refugio; el de los demás, una trampa.",
+    map: [
+      "########################################",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                  w?                  #",
+      "#                ######                #",
+      "#  )                                )  #",
+      "# ####        ###      ###        #### #",
+      "#                                      #",
+      "#       #####              #####       #",
+      "# f                                  b #",
+      "####LLL###########~~~~###########AAA####",
+    ],
+  },
+  {
+    name: "La pista de hielo",
+    theme: "ice",
+    hint: "El hielo resbala (menos a Chispa) y el lago congelado se derrite si Chispa lo pisa… ¡cuidado!",
+    map: [
+      "########################################",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "#                                      #",
+      "####                                ####",
+      "#                  )                   #",
+      "#             ____________             #",
+      "#       ?                      ?       #",
+      "#      ####                  ####      #",
+      "#     ;f           w            b;     #",
+      "#__LL_________◇◇◇◇◇◇◇◇◇◇◇◇_________AA__#",
+    ],
+  },
+];

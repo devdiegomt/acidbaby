@@ -28,10 +28,10 @@ game = game.replace(
      get grid(){return grid}, get fans(){return fans}, get doors(){return doors}, get enemies(){return enemies}, get items(){return items}, get shots(){return shots},
      get save(){return save}, isUnlocked, get levelIndex(){return levelIndex}, get lastResult(){return lastResult},
      get menuIndex(){return menuIndex}, get levelFrames(){return levelFrames}, setLevel(i, si = 0){ testLevel = null; seasonIndex = si; levelIndex = i; loadLevel(i); state = "playing"; }, get darts(){return darts}, get crumbles(){return crumbles}, get boss(){return boss}, solidAt,
-     SEASONS, get seasonIndex(){return seasonIndex}, get titleIndex(){return titleIndex}, isSeasonUnlocked, levelNumber, get flags(){return flags}, get checkpoint(){return checkpoint}, get retries(){return retries}, get toast(){return toast}, get level(){return level}, worldRange, get spikes(){return spikes}, get obsidian(){return obsidian}, get liquids(){return liquids}, starsOf, starCount, get golem(){return golem}, get rocks(){return rocks}, get waves(){return waves}, get tide(){return tide}, get hydra(){return hydra}, get torches(){return torches}, lightSources, get shade(){return shade}, get geysers(){return geysers}, get mainIndex(){return mainIndex}, mainItems, get crab(){return crab}, get automaton(){return automaton}, get yeti(){return yeti}, get gust(){return gust}, get storm(){return storm}, get rain(){return rain}, get nimbus(){return nimbus}, get roomIndex(){return roomIndex}, get colossus(){return colossus}, get colossus(){return colossus}, get thunder(){return thunder}, get clouds(){return clouds}, get rocks2(){return rocks} };\n})();`,
+     SEASONS, get seasonIndex(){return seasonIndex}, get titleIndex(){return titleIndex}, isSeasonUnlocked, levelNumber, get flags(){return flags}, get checkpoint(){return checkpoint}, get retries(){return retries}, get toast(){return toast}, get level(){return level}, worldRange, get spikes(){return spikes}, get obsidian(){return obsidian}, get liquids(){return liquids}, starsOf, starCount, get golem(){return golem}, get rocks(){return rocks}, get waves(){return waves}, get tide(){return tide}, get hydra(){return hydra}, get torches(){return torches}, lightSources, get shade(){return shade}, get geysers(){return geysers}, get mainIndex(){return mainIndex}, mainItems, get crab(){return crab}, get automaton(){return automaton}, get yeti(){return yeti}, get gust(){return gust}, get storm(){return storm}, get rain(){return rain}, get nimbus(){return nimbus}, get roomIndex(){return roomIndex}, get battle(){return battle}, openTitle, get arenaIndex(){return arenaIndex}, get colossus(){return colossus}, get colossus(){return colossus}, get thunder(){return thunder}, get clouds(){return clouds}, get rocks2(){return rocks} };\n})();`,
 );
 // editor.js va antes que game.js (como en index.html); sin DOM solo define EditorCore.
-eval(fs.readFileSync(ROOT + "levels.js", "utf8") + "\nglobalThis.LEVELS = LEVELS;\n" + fs.readFileSync(ROOT + "levels2.js", "utf8") + "\nglobalThis.SEASON_2 = SEASON_2;\n" + fs.readFileSync(ROOT + "levels3.js", "utf8") + "\nglobalThis.SEASON_3 = SEASON_3;\n" + fs.readFileSync(ROOT + "editor.js", "utf8") + "\n" + game);
+eval(fs.readFileSync(ROOT + "levels.js", "utf8") + "\nglobalThis.LEVELS = LEVELS;\n" + fs.readFileSync(ROOT + "levels2.js", "utf8") + "\nglobalThis.SEASON_2 = SEASON_2;\n" + fs.readFileSync(ROOT + "levels3.js", "utf8") + "\nglobalThis.SEASON_3 = SEASON_3;\n" + fs.readFileSync(ROOT + "batalla.js", "utf8") + "\n" + fs.readFileSync(ROOT + "editor.js", "utf8") + "\n" + game);
 
 const down = (code) => handlers.keydown({ code, repeat: false, preventDefault() {} });
 const up = (code) => handlers.keyup({ code });
@@ -3838,6 +3838,62 @@ tapKey("Enter"); run(2);
 check("…y otro vuelve a los niveles", G.state === "levels", G.state);
 challenge();
 check("«Reiniciar nivel» vuelve a la primera sala", G.roomIndex === 0 && !!G.golem);
+
+// --- Modo batalla ------------------------------------------------------------------------------------
+console.log("\nModo batalla");
+G.openTitle();
+const battleAt = G.mainItems().findIndex(([id]) => id === "battle");
+check("En el menú principal está «Batalla: todos contra todos»", battleAt > 0);
+while (G.mainIndex !== battleAt) tap("ArrowDown");
+tap("Enter");
+check("Abre el menú de batalla con las arenas", G.state === "battlemenu" && G.level.battle === true, G.state);
+tap("Enter");
+refreshP();
+check("ENTER empieza la batalla en la primera arena, ronda 1", G.state === "playing" && G.battle?.round === 1 && G.battle.scores.every((n) => n === 0));
+check("Los tres empiezan con su orbe y sin puertas", G.players.every((p) => p.inv.weapon) && !Object.keys(G.doors).length);
+// Un disparo le quita vida al rival, no al que dispara.
+place(fire, 8, 14); place(water, 12, 14); place(acid, 30, 16); run(5);
+hold([keysOf(fire).r], 2);
+const wh = water.hearts, fh = fire.hearts;
+tapKey(keysOf(fire).fire); run(30);
+check("El disparo de Chispa le quita una vida a Gota", water.hearts === wh - 1 && fire.hearts === fh, `${water.hearts}`);
+tapKey("KeyR"); run(5);
+check("En batalla, R no reinicia nada", G.battle.round === 1 && water.hearts === wh - 1);
+// Caer en un charco ajeno saca de la ronda (y la batalla sigue).
+place(acid, 5, 16); run(40);
+check("Acidito cae en la lava: queda fuera, pero la ronda sigue", !acid.alive && G.state === "playing", G.state);
+place(water, 34, 16); run(40);
+check("Gota cae en el ácido: Chispa es la última en pie y gana la ronda", G.battle.roundEnd > 0 && G.battle.roundWinner === G.players.indexOf(fire) && G.battle.scores[G.players.indexOf(fire)] === 1, JSON.stringify(G.battle));
+run(160); refreshP();
+check("Al rato empieza la ronda 2 con los tres de nuevo", G.battle.round === 2 && G.players.every((p) => p.alive && p.inv.weapon) && G.state === "playing");
+// Gota gana dos rondas, Chispa una más… el primero en llegar a 3 gana la batalla.
+function winRound(winner) {
+  refreshP();
+  const others = [fire, water, acid].filter((p) => p.ch.name !== winner);
+  for (const p of others) { const pool = p.ch.immune === "fire" ? 34 : 5; place(p, pool, 16); run(40); }
+  run(170);
+}
+winRound("Gota"); winRound("Gota");
+winRound("Chispa");
+check("Con 2 rondas cada uno, todavía no termina", G.state === "playing" && G.battle.scores.join() === "2,2,0", G.battle.scores.join());
+winRound("Gota");
+check("Gota gana su tercera ronda: ¡gana la batalla!", G.state === "won" && G.battle.over && G.battle.scores.join() === "2,3,0", `${G.state} ${G.battle.scores.join()}`);
+tapKey("Enter"); run(2);
+check("ENTER: revancha en la misma arena, desde cero", G.state === "playing" && G.battle.round === 1 && G.battle.scores.every((n) => n === 0));
+pauseAndChoose: {
+  tapKey("Escape"); run(2);
+  check("La pausa también funciona en batalla", G.state === "paused");
+  tapKey("Escape"); run(2);
+}
+// Segunda arena: hielo.
+G.openTitle();
+while (G.mainIndex !== battleAt) tap("ArrowDown");
+tap("Enter"); tap("ArrowRight");
+check("En el menú de batalla se elige la arena", G.arenaIndex === 1 && G.level.name === "La pista de hielo");
+tap("Enter"); refreshP();
+check("La pista de hielo empieza bien", G.state === "playing" && G.level.battle && G.players.length === 3 && G.players.every((p) => p.inv.weapon));
+G.openTitle();
+check("Al volver a la portada se sale de la batalla", G.battle === null && G.state === "title");
 
 // --- Código de progreso --------------------------------------------------------
 console.log("\nCódigo de progreso");
