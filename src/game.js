@@ -134,7 +134,7 @@
 
   // Avisos de novedades: salen en la portada, en el menú de niveles y en la pausa.
   // Para cambiarlos (o quitarlos), basta con editar esta lista.
-  const NEWS = ["¡Nuevo! Temporada 3: Las alturas", "Nuevo: el desafío final, con el Coloso de la cumbre"];
+  const NEWS = ["¡Nuevo! Modo batalla: todos contra todos", "Y el desafío final de la Temporada 3"];
 
   // Jefe del Mundo 3 (Temporada 2): la Sombra de la mina. Flota hacia Gota o Acidito atravesando
   // las paredes; si se queda un rato a la luz de una antorcha encendida se quema (un golpe), apaga
@@ -469,7 +469,11 @@
   });
 
   // Tamaño de la vista: el del nivel más grande de todas las temporadas.
-  const allMaps = SEASONS.flatMap((s) => s.levels.flatMap((lv) => (lv.rooms ? lv.rooms.map((r) => r.map) : [lv.map])));
+  // Modo batalla: arenas para pelear los tres (batalla.js).
+  const ARENAS = typeof BATTLE_ARENAS !== "undefined" ? BATTLE_ARENAS.map((a) => ({ ...a, battle: true })) : [];
+  const BATTLE_WINS = 3; // rondas que hay que ganar
+  const ROUND_END_FRAMES = 150; // pausa al acabar una ronda
+  const allMaps = [...SEASONS.flatMap((s) => s.levels.flatMap((lv) => (lv.rooms ? lv.rooms.map((r) => r.map) : [lv.map]))), ...ARENAS.map((a) => a.map)];
   const VIEW_COLS = Math.max(...allMaps.map((m) => m[0].length));
   const VIEW_ROWS = Math.max(...allMaps.map((m) => m.length));
 
@@ -863,6 +867,9 @@
   let particles = [];
   let background = null;
   let tick = 0;
+  // Batalla en curso (null fuera del modo batalla): arena, puntos de cada uno, ronda y fin de ronda.
+  let battle = null;
+  let arenaIndex = 0; // arena marcada en el menú de batalla
   let endingPage = 0; // 0: la tabla de la temporada; 1: los créditos (si la temporada los trae)
   let creditsStart = 0;
   let levelFrames = 0;
@@ -1151,7 +1158,7 @@
 
     players = CHARACTERS.flatMap((ch) => {
       const s = spawns[ch.spawn];
-      if (!doors[ch.door]) fail(`falta la puerta de ${ch.name} ("${ch.door}")`);
+      if (!doors[ch.door] && !level.battle) fail(`falta la puerta de ${ch.name} ("${ch.door}")`);
       if (!s) {
         fail(`falta el inicio de ${ch.name} ("${ch.spawn}")`);
         return [];
@@ -1278,8 +1285,94 @@
   }
 
   function restartLevel() {
+    if (battle) {
+      startBattle(battle.arena);
+      return;
+    }
     loadLevelData(levelData(testLevel || seasonLevels()[levelIndex]));
     state = "playing";
+  }
+
+  // ---------------------------------------------------------------------------
+  // Modo batalla: los tres contra todos en una arena. Cada uno empieza con su orbe; los disparos
+  // les quitan vidas a los rivales y caer en un charco ajeno saca de la ronda. Gana la ronda el
+  // último en pie y la batalla, el primero en ganar BATTLE_WINS rondas.
+  // ---------------------------------------------------------------------------
+  function startBattle(i) {
+    testLevel = null;
+    battle = { arena: i, scores: CHARACTERS.map(() => 0), round: 1, roundEnd: 0, roundWinner: -1, over: false };
+    loadBattleRound();
+  }
+
+  function loadBattleRound() {
+    loadLevelData(ARENAS[battle.arena]);
+    for (const p of players) p.inv.weapon = true;
+    battle.roundEnd = 0;
+    battle.roundWinner = -1;
+    if (battle.round > 1) levelFrames = HINT_FRAMES; // el consejo de la arena, solo en la primera ronda
+    state = "playing";
+    toast = { text: `Ronda ${battle.round}: ¡a pelear!`, frames: TOAST_FRAMES / 2 };
+  }
+
+  // Cada frame: ¿queda uno solo (o nadie)? Fin de la ronda; al rato, la siguiente o el final.
+  function updateBattle() {
+    if (!battle.roundEnd) {
+      const alive = players.filter((p) => p.alive);
+      if (alive.length > 1) return;
+      battle.roundEnd = 1;
+      battle.roundWinner = alive.length ? players.indexOf(alive[0]) : -1;
+      if (battle.roundWinner >= 0) battle.scores[battle.roundWinner]++;
+      sound.play(alive.length ? "win" : "death");
+      return;
+    }
+    for (const p of players) if (p.alive) p.hurt = Math.max(p.hurt, 2); // ya ganó: nada le hace daño
+    if (++battle.roundEnd < ROUND_END_FRAMES) return;
+    if (battle.scores.some((n) => n >= BATTLE_WINS)) {
+      battle.over = true;
+      state = "won";
+      sound.play("win");
+    } else {
+      battle.round++;
+      loadBattleRound();
+    }
+  }
+
+  function openBattleMenu() {
+    battle = null;
+    state = "battlemenu";
+    testLevel = null;
+    arenaIndex = Math.min(arenaIndex, ARENAS.length - 1);
+    if (ARENAS[arenaIndex]) loadLevelData(ARENAS[arenaIndex]);
+  }
+
+  function arenaButtonRect(i) {
+    const w = 300;
+    const gap = 24;
+    const total = ARENAS.length * w + (ARENAS.length - 1) * gap;
+    return { x: W / 2 - total / 2 + i * (w + gap), y: H / 2 - 10, w, h: 90 };
+  }
+
+  function updateBattleMenu() {
+    const n = ARENAS.length;
+    const before = arenaIndex;
+    if (menuKey("left")) arenaIndex = (arenaIndex + n - 1) % n;
+    if (menuKey("right")) arenaIndex = (arenaIndex + 1) % n;
+    const pointed = pointedItem(n, arenaButtonRect);
+    if (pointed !== null) arenaIndex = pointed;
+    if (arenaIndex !== before) {
+      sound.play("move");
+      loadLevelData(ARENAS[arenaIndex]);
+    }
+    if (menuKey("ok") || (clicked && pointed !== null)) {
+      sound.play("select");
+      if (net.active) {
+        net.send?.({ t: "start", battle: arenaIndex });
+        netStartBattle(arenaIndex);
+      } else startBattle(arenaIndex);
+    } else if (menuKey("back")) {
+      battle = null;
+      openTitle();
+    }
   }
 
   // Pasa a la siguiente sala: mismo reloj, mismas vidas y quien maneja a quién no cambia.
@@ -1363,6 +1456,7 @@
 
   // R, o el tiempo tras una muerte: a la última bandera si hay; si no, desde el principio.
   function retry() {
+    if (battle) return; // en batalla no se reintenta: la ronda sigue
     if (checkpoint) backToCheckpoint();
     else restartLevel();
   }
@@ -1986,6 +2080,7 @@
   }
 
   function updatePlayer(p) {
+    if (!p.alive) return; // en batalla, quien queda fuera espera a la siguiente ronda
     const k = inputOf(p); // las teclas son del jugador; el personaje (p.ch) puede cambiar con un amuleto
     const dir = (k.right ? 1 : 0) - (k.left ? 1 : 0);
     if (dir) p.facing = dir;
@@ -2065,6 +2160,7 @@
     const door = doors[p.ch.door];
     const cx = p.x + p.w / 2;
     p.inDoor =
+      !!door && // en las arenas de batalla no hay puertas
       p.onGround &&
       cx >= door.c * T &&
       cx <= (door.c + 1) * T &&
@@ -2156,7 +2252,7 @@
 
   // Devuelve el elemento que mata al personaje si está pisando un charco ajeno.
   function deadlyLiquidUnder(p) {
-    if (!p.onGround) return null;
+    if (!p.alive || !p.onGround) return null;
     const r = Math.floor((p.y + p.h) / T);
     const left = Math.floor((p.x + POOL_MARGIN) / T);
     const right = Math.floor((p.x + p.w - 1 - POOL_MARGIN) / T);
@@ -2181,6 +2277,14 @@
   }
 
   function killPlayer(p, message, colors) {
+    if (battle) {
+      // En batalla, quien cae queda fuera de la ronda; los demás siguen.
+      p.alive = false;
+      burst(p.x + p.w / 2, p.y + p.h / 2, [...colors, p.ch.color, "#d8d8d8"], 45);
+      sound.play("death");
+      if (!battle.roundEnd) toast = { text: `${message}: ¡queda fuera de la ronda!`, frames: TOAST_FRAMES / 2 };
+      return;
+    }
     p.alive = false;
     deathMessage = message;
     burst(p.x + p.w / 2, p.y + p.h / 2, [...colors, p.ch.color, "#d8d8d8"], 45);
@@ -2484,6 +2588,13 @@
         continue;
       }
       if (colossus && hitColossus(s)) {
+        s.life = 0;
+        continue;
+      }
+      // En batalla, los disparos le dan a los rivales (al que dispara, no).
+      const rival = battle && players.find((p) => p.alive && p !== s.owner && intersects(s.x, s.y, s.w, s.h, p));
+      if (rival) {
+        if (rival.hurt === 0 && !battle.roundEnd) hurtPlayer(rival, s, `recibió un disparo de ${s.owner.ch.name}`);
         s.life = 0;
         continue;
       }
@@ -4313,9 +4424,10 @@
   function mainItems() {
     const fullscreen = !!globalThis.document?.documentElement?.requestFullscreen;
     const items = net.active
-      ? [["play", "Elegir nivel para los tres"], ["online", "Sala online"], ["help", "Cómo se juega"], ["sound"]]
+      ? [["play", "Elegir nivel para los tres"], ...(ARENAS.length ? [["battle", "Batalla: todos contra todos"]] : []), ["online", "Sala online"], ["help", "Cómo se juega"], ["sound"]]
       : [
           ["play", touchScreen() ? "Jugar en este celular" : "Jugar en este PC"],
+          ...(ARENAS.length ? [["battle", "Batalla: todos contra todos"]] : []),
           ...(globalThis.Online ? [["online", touchScreen() ? "Jugar online (cada uno en su celular o PC)" : "Jugar online (cada uno en su PC)"]] : []),
           ...(globalThis.Progreso ? [["progress", "Guardar o cargar progreso"]] : []),
           ["help", "Cómo se juega"],
@@ -4333,7 +4445,9 @@
     return label;
   }
   function mainItemRect(i) {
-    return { x: W / 2 - 180, y: 208 + i * 45, w: 360, h: 38 };
+    // Con muchas opciones, más juntas para que quepan.
+    const step = mainItems().length > 7 ? 39 : 45;
+    return { x: W / 2 - 180, y: 208 + i * step, w: 360, h: step - 6 };
   }
 
   function pauseItemRect(i) {
@@ -4393,7 +4507,8 @@
       return;
     }
     sound.play("select");
-    if (id === "online") globalThis.Online?.open();
+    if (id === "battle") openBattleMenu();
+    else if (id === "online") globalThis.Online?.open();
     else if (id === "progress") globalThis.Progreso?.open();
     else if (id === "help") state = "help";
     else if (id === "sound") sound.toggleMute();
@@ -4423,6 +4538,7 @@
   }
 
   function openTitle() {
+    battle = null;
     state = "title";
     titleIndex = seasonIndex;
     mainIndex = 0;
@@ -4437,6 +4553,7 @@
   }
 
   function openLevelMenu() {
+    battle = null;
     state = "levels";
     testLevel = null;
     // Por defecto, el primer nivel sin completar.
@@ -4514,7 +4631,7 @@
       if (choice === "Continuar") state = "playing";
       else if (choice === "Volver a la bandera") backToCheckpoint();
       else if (choice === "Reiniciar nivel") restartLevel();
-      else if (choice === "Elegir nivel") openLevelMenu();
+      else if (choice === "Elegir nivel") (battle ? openBattleMenu() : openLevelMenu());
       else if (choice === "Volver al editor") backToEditor();
       else sound.toggleMute();
       sound.play("select");
@@ -4633,15 +4750,26 @@
     [levelFrames, STATE_CODE[state] || 0, tide ? tide.y : 0, gems.filter((g) => g.taken).length].forEach(add);
     for (const b of [boss, golem, hydra, shade, crab, automaton, yeti, storm, nimbus, colossus]) if (b) [b.x || 0, b.y || 0, b.hits || b.hp || 0].forEach(add);
     add(roomIndex);
+    if (battle) [battle.round, battle.roundEnd, ...battle.scores].forEach(add);
     return h;
   }
 
   // Empieza (o reempieza) un nivel en red: todos a la vez, desde el frame 0.
+  function netStartBattle(i) {
+    startBattle(i);
+    netResetClock();
+  }
+
   function netStartLevel(si, li) {
     seasonIndex = si;
     levelIndex = li;
     testLevel = null;
+    battle = null;
     restartLevel();
+    netResetClock();
+  }
+
+  function netResetClock() {
     net.frame = 0;
     net.sent = NET_DELAY;
     net.inputs = new Map();
@@ -4704,6 +4832,7 @@
   function netReceive(msg) {
     if (!net.active) return;
     if (msg.t === "in") netInput(msg.slot, msg.f, msg.b);
+    else if (msg.t === "start" && msg.battle !== undefined) netStartBattle(msg.battle);
     else if (msg.t === "start") netStartLevel(msg.season, msg.level);
     else if (msg.t === "menu") state = "netwait";
     else if (msg.t === "hash" && net.host) {
@@ -4747,6 +4876,7 @@
   function fullState() {
     return {
       level: { season: seasonIndex, index: levelIndex, room: roomIndex },
+      battle: battle ? { ...battle, scores: [...battle.scores] } : null,
       world: packWorld(liveState()),
       checkpoint: checkpoint ? packWorld(checkpoint) : null,
       shots: shots.map((x) => ({ ...x, owner: players.indexOf(x.owner) })),
@@ -4756,7 +4886,16 @@
   }
 
   function applyFullState(s) {
-    if (seasonIndex !== s.level.season || levelIndex !== s.level.index || roomIndex !== (s.level.room || 0) || !level) {
+    if (s.battle) {
+      if (!battle || battle.arena !== s.battle.arena || !level?.battle) loadLevelData(ARENAS[s.battle.arena]);
+      battle = { ...s.battle, scores: [...s.battle.scores] };
+    } else if (battle || level?.battle) {
+      battle = null;
+      level = null; // fuerza a cargar el nivel de la aventura
+    }
+    if (s.battle) {
+      // (el nivel ya está: la arena)
+    } else if (seasonIndex !== s.level.season || levelIndex !== s.level.index || roomIndex !== (s.level.room || 0) || !level) {
       seasonIndex = s.level.season;
       levelIndex = s.level.index;
       testLevel = null;
@@ -4789,6 +4928,8 @@
       }
     } else if (state === "levels") {
       updateLevelMenu();
+    } else if (state === "battlemenu") {
+      updateBattleMenu();
     } else if (state === "editor") {
       if (menuKey("back")) closeEditor();
     } else if (state === "paused") {
@@ -4851,7 +4992,8 @@
         if (state === "playing") spikeContacts();
         if (shake > 0) shake--;
         if (toast && --toast.frames <= 0) toast = null;
-        if (state === "playing" && players.every((p) => p.inDoor)) {
+        if (battle && state === "playing") updateBattle();
+        else if (state === "playing" && players.every((p) => p.inDoor)) {
           if (level.base && roomIndex < level.rooms - 1) nextRoom();
           else winLevel();
         }
@@ -4859,6 +5001,21 @@
     } else if (state === "dead") {
       deadTimer++;
       if (anyRetry() || deadTimer > RESTART_DELAY) retry();
+    } else if (state === "won" && battle && net.active) {
+      // Batalla terminada en red: el anfitrión elige revancha (ENTER) u otra arena (ESC).
+      if (net.host && (menuKey("ok") || clicked)) {
+        sound.play("select");
+        net.send?.({ t: "start", battle: battle.arena });
+        netStartBattle(battle.arena);
+      } else if (net.host && menuKey("back")) {
+        net.send?.({ t: "menu" });
+        openBattleMenu();
+      }
+    } else if (state === "won" && battle) {
+      if (menuKey("ok") || clicked) {
+        sound.play("select");
+        startBattle(battle.arena);
+      } else if (menuKey("back")) openBattleMenu();
     } else if (state === "won" && net.active) {
       // En red, solo el anfitrión decide: siguiente nivel (para todos) o volver a elegir.
       if (net.host && (menuKey("ok") || clicked)) {
@@ -6765,6 +6922,10 @@
   function drawHud() {
     ctx.fillStyle = "rgba(0,0,0,0.55)";
     ctx.fillRect(0, 0, W, T);
+    if (battle) {
+      drawBattleHud();
+      return;
+    }
     const roomLabel = level.base ? ` · Sala ${roomIndex + 1}/${level.rooms}` : "";
     text(testLevel ? `Prueba · ${level.name}` : `Nivel ${levelNumber(levelIndex)} · ${level.name}${roomLabel}`, 12, T / 2, 15, "#f3e6c8", "left");
     text(formatTime(levelFrames), W / 2 - 40, T / 2, 16, "#f3e6c8");
@@ -7182,6 +7343,10 @@
   }
 
   function drawWon(t) {
+    if (battle?.over) {
+      drawBattleWon(t);
+      return;
+    }
     dim(0.55);
     text("¡Nivel completado!", W / 2, H / 2 - 70, 44, "#ffe9b8");
     text(`Tiempo: ${formatTime(levelFrames)}`, W / 2, H / 2 - 20, 22, "#d9c9a6", "center", "normal");
@@ -7224,6 +7389,94 @@
     text(`ENTER: ${isLast ? "final" : "siguiente nivel"}`, W / 2, y + 16, 22, "#ffffff");
     ctx.globalAlpha = 1;
     text("ESC: elegir nivel", W / 2, y + 46, 15, "#9c8d70", "center", "normal");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dibujo del modo batalla
+  // ---------------------------------------------------------------------------
+  // Arriba: arena y ronda; en el medio, los puntos de cada uno; a la derecha, sus vidas.
+  function drawBattleHud() {
+    text(`Batalla · ${level.name} · Ronda ${battle.round}`, 12, T / 2, 15, "#f3e6c8", "left");
+    let x = W / 2 - 150;
+    CHARACTERS.forEach((ch, i) => {
+      const p = players.find((q) => q.ch === ch);
+      ctx.globalAlpha = p?.alive === false ? 0.45 : 1;
+      text(`${ch.name} ${battle.scores[i]}`, x + i * 100, T / 2, 16, ch.color);
+      ctx.globalAlpha = 1;
+    });
+    x = W - 14;
+    for (const p of [...players].reverse()) {
+      for (let k = MAX_HEARTS - 1; k >= 0; k--) {
+        ctx.globalAlpha = p.alive ? 1 : 0.3;
+        text(k < p.hearts && p.alive ? "♥" : "♡", x - 8, T / 2, 15, p.ch.color);
+        x -= 15;
+      }
+      ctx.globalAlpha = 1;
+      x -= 14;
+    }
+  }
+
+  // Al acabar una ronda: quién la ganó (o si cayeron todos).
+  function drawRoundEnd() {
+    if (!battle?.roundEnd || state !== "playing") return;
+    const a = Math.min(1, battle.roundEnd / 15);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle = "rgba(10,8,5,0.7)";
+    ctx.fillRect(0, H / 2 - 50, W, 100);
+    const w = battle.roundWinner >= 0 ? players[battle.roundWinner] : null;
+    text(w ? `¡${w.ch.name} gana la ronda!` : "¡Cayeron todos! Nadie gana la ronda", W / 2, H / 2 - 12, 34, w ? w.ch.color : "#ffe9b8");
+    text(battle.scores.map((n, i) => `${CHARACTERS[i].name} ${n}`).join("   ·   "), W / 2, H / 2 + 26, 18, "#d9c9a6", "center", "normal");
+    ctx.restore();
+  }
+
+  // Fin de la batalla: el campeón y los puntos.
+  function drawBattleWon(t) {
+    dim(0.6);
+    const best = Math.max(...battle.scores);
+    const i = battle.scores.indexOf(best);
+    const ch = CHARACTERS[i];
+    ctx.globalAlpha = 0.85 + Math.sin(t * 3) * 0.15;
+    text(`¡${ch.name} gana la batalla!`, W / 2, H / 2 - 70, 46, ch.color);
+    ctx.globalAlpha = 1;
+    text(battle.scores.map((n, k) => `${CHARACTERS[k].name} ${n}`).join("   ·   "), W / 2, H / 2 - 18, 22, "#d9c9a6", "center", "normal");
+    text(`${battle.round} rondas en «${ARENAS[battle.arena].name}»`, W / 2, H / 2 + 14, 16, "#9c8d70", "center", "normal");
+    if (net.active && !net.host) {
+      text(`Esperando a ${net.names[0]} (anfitrión)…`, W / 2, H / 2 + 70, 20, "#d9c9a6", "center", "normal");
+      return;
+    }
+    ctx.globalAlpha = 0.6 + Math.sin(t * 4) * 0.4;
+    text("ENTER: revancha", W / 2, H / 2 + 70, 22, "#ffffff");
+    ctx.globalAlpha = 1;
+    text("ESC: elegir otra arena", W / 2, H / 2 + 100, 15, "#9c8d70", "center", "normal");
+  }
+
+  // Menú de batalla: las reglas y las arenas para elegir.
+  function drawBattleMenu(t) {
+    dim(0.6);
+    text("Batalla: todos contra todos", W / 2, 90, 38, "#ffe9b8");
+    const rules = [
+      "Cada uno empieza con su orbe: los disparos les quitan vidas a los rivales.",
+      "Tu charco es tu refugio; caer en el de otro te saca de la ronda.",
+      `Gana la ronda el último en pie y la batalla, el primero en ganar ${BATTLE_WINS} rondas.`,
+    ];
+    rules.forEach((r, i) => text(r, W / 2, 140 + i * 26, 16, "#d9c9a6", "center", "normal"));
+    ARENAS.forEach((a, i) => {
+      const r = arenaButtonRect(i);
+      const sel = i === arenaIndex;
+      ctx.fillStyle = sel ? "rgba(255,224,138,0.22)" : "rgba(0,0,0,0.55)";
+      roundRectPath(ctx, r.x, r.y, r.w, r.h, 12);
+      ctx.fill();
+      ctx.strokeStyle = sel ? "#ffe08a" : "rgba(255,255,255,0.18)";
+      ctx.lineWidth = sel ? 3 : 1;
+      ctx.stroke();
+      text(a.name, r.x + r.w / 2, r.y + 32, 20, sel ? "#ffe9b8" : "#d9c9a6");
+      text(`Arena ${i + 1}`, r.x + r.w / 2, r.y + 62, 14, "#9c8d70", "center", "normal");
+    });
+    ctx.globalAlpha = 0.6 + Math.sin(t * 4) * 0.4;
+    text(net.active ? "ENTER: empezar la batalla para los tres" : "ENTER: empezar la batalla", W / 2, H - 70, 20, "#ffffff");
+    ctx.globalAlpha = 1;
+    text("← →: elegir arena · ESC: volver", W / 2, H - 42, 14, "#9c8d70", "center", "normal");
   }
 
   // Invitado en red, esperando a que el anfitrión elija nivel.
@@ -8762,10 +9015,12 @@
     else if (state === "help") drawHelp(t);
     else if (state === "netwait") drawNetWait(t);
     else if (state === "levels") drawLevelMenu(t);
+    else if (state === "battlemenu") drawBattleMenu(t);
     else if (state === "ending") drawEnding(t);
     else if (state === "editor") globalThis.Editor?.drawOverlay(ctx);
     else {
       drawHud();
+      drawRoundEnd();
       if (boss && levelFrames > HINT_FRAMES / 2) drawBossBar(t);
       else if (golem && levelFrames > HINT_FRAMES / 2) drawGolemBar();
       else if (crab && levelFrames > HINT_FRAMES / 2) {

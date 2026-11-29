@@ -12,11 +12,13 @@ const source =
   "\n" +
   fs.readFileSync(ROOT + "levels3.js", "utf8") +
   "\n" +
+  fs.readFileSync(ROOT + "batalla.js", "utf8") +
+  "\n" +
   fs
     .readFileSync(ROOT + "game.js", "utf8")
     .replace(
       /\}\)\(\);\s*$/,
-      `globalThis.G = { get players(){return players}, get state(){return state}, get levelIndex(){return levelIndex}, get level(){return level}, get doors(){return doors}, get golem(){return golem}, get roomIndex(){return roomIndex} };\n})();`,
+      `globalThis.G = { get players(){return players}, get state(){return state}, get levelIndex(){return levelIndex}, get level(){return level}, get doors(){return doors}, get golem(){return golem}, get roomIndex(){return roomIndex}, get battle(){return battle} };\n})();`,
     );
 
 function makeGame(name) {
@@ -193,6 +195,26 @@ g2.G.players[1].x += 30;
 step(100);
 settle();
 check("Una desincronización en la segunda sala se corrige sin volver a la primera", g2.J.net.syncs > syncsBefore && sameWorld() && games.every((g) => g.G.roomIndex === 1), `${g2.J.net.syncs}`);
+
+// Batalla en red: empieza para los tres, una desincronización se corrige sin salir de la batalla
+// y el fin de una ronda (y la siguiente) llega a la vez a los tres.
+for (const g of games) g.J.net.receive({ t: "start", battle: 0 });
+step(40);
+settle();
+check("La batalla empieza para los tres en la misma arena", games.every((g) => g.G.battle?.arena === 0 && g.G.state === "playing" && g.G.level.battle) && sameWorld());
+const syncBattle = g2.J.net.syncs;
+g2.G.players[0].x += 30;
+step(100);
+settle();
+check("Una desincronización en batalla se corrige sin salir de ella", g2.J.net.syncs > syncBattle && sameWorld() && games.every((g) => g.G.battle?.round === 1), `${g2.J.net.syncs}`);
+// Gota y Acidito caen en charcos ajenos en los tres PCs a la vez: Chispa gana la ronda.
+for (const g of games) {
+  const [, w, a] = g.G.players;
+  w.x = 34 * 32 + 5; w.y = 17 * 32 - w.h; a.x = 5 * 32 + 5; a.y = 17 * 32 - a.h;
+}
+step(220);
+settle();
+check("La ronda la gana Chispa en los tres y empieza la segunda para todos", games.every((g) => g.G.battle.scores.join() === "1,0,0" && g.G.battle.round === 2) && sameWorld(), games.map((g) => g.G.battle.scores.join() + "/" + g.G.battle.round).join(" | "));
 
 // Si alguien se va, la partida termina con un aviso.
 for (const g of games) g.J.net.end("Gota se desconectó");
