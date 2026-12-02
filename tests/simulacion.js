@@ -28,7 +28,7 @@ game = game.replace(
      get grid(){return grid}, get fans(){return fans}, get doors(){return doors}, get enemies(){return enemies}, get items(){return items}, get shots(){return shots},
      get save(){return save}, isUnlocked, get levelIndex(){return levelIndex}, get lastResult(){return lastResult},
      get menuIndex(){return menuIndex}, get levelFrames(){return levelFrames}, setLevel(i, si = 0){ testLevel = null; seasonIndex = si; levelIndex = i; loadLevel(i); state = "playing"; }, get darts(){return darts}, get crumbles(){return crumbles}, get boss(){return boss}, solidAt,
-     SEASONS, get seasonIndex(){return seasonIndex}, get titleIndex(){return titleIndex}, isSeasonUnlocked, levelNumber, get flags(){return flags}, get checkpoint(){return checkpoint}, get retries(){return retries}, get toast(){return toast}, get level(){return level}, worldRange, get spikes(){return spikes}, get obsidian(){return obsidian}, get liquids(){return liquids}, starsOf, starCount, get golem(){return golem}, get rocks(){return rocks}, get waves(){return waves}, get tide(){return tide}, get hydra(){return hydra}, get torches(){return torches}, lightSources, get shade(){return shade}, get geysers(){return geysers}, get mainIndex(){return mainIndex}, mainItems, get crab(){return crab}, get automaton(){return automaton}, get yeti(){return yeti}, get gust(){return gust}, get storm(){return storm}, get rain(){return rain}, get nimbus(){return nimbus}, get roomIndex(){return roomIndex}, get battle(){return battle}, openTitle, get arenaIndex(){return arenaIndex}, get colossus(){return colossus}, get colossus(){return colossus}, get thunder(){return thunder}, get clouds(){return clouds}, get rocks2(){return rocks} };\n})();`,
+     SEASONS, get seasonIndex(){return seasonIndex}, get titleIndex(){return titleIndex}, isSeasonUnlocked, levelNumber, get flags(){return flags}, get checkpoint(){return checkpoint}, get retries(){return retries}, get toast(){return toast}, get level(){return level}, worldRange, get spikes(){return spikes}, get obsidian(){return obsidian}, get liquids(){return liquids}, starsOf, starCount, get golem(){return golem}, get rocks(){return rocks}, get waves(){return waves}, get tide(){return tide}, get hydra(){return hydra}, get torches(){return torches}, lightSources, get shade(){return shade}, get geysers(){return geysers}, get mainIndex(){return mainIndex}, mainItems, get crab(){return crab}, get automaton(){return automaton}, get yeti(){return yeti}, get gust(){return gust}, get storm(){return storm}, get rain(){return rain}, get nimbus(){return nimbus}, get roomIndex(){return roomIndex}, get battle(){return battle}, openTitle, get items(){return items}, get arenaIndex(){return arenaIndex}, get colossus(){return colossus}, get colossus(){return colossus}, get thunder(){return thunder}, get clouds(){return clouds}, get rocks2(){return rocks} };\n})();`,
 );
 // editor.js va antes que game.js (como en index.html); sin DOM solo define EditorCore.
 eval(fs.readFileSync(ROOT + "levels.js", "utf8") + "\nglobalThis.LEVELS = LEVELS;\n" + fs.readFileSync(ROOT + "levels2.js", "utf8") + "\nglobalThis.SEASON_2 = SEASON_2;\n" + fs.readFileSync(ROOT + "levels3.js", "utf8") + "\nglobalThis.SEASON_3 = SEASON_3;\n" + fs.readFileSync(ROOT + "batalla.js", "utf8") + "\n" + fs.readFileSync(ROOT + "editor.js", "utf8") + "\n" + game);
@@ -3894,6 +3894,54 @@ tap("Enter"); refreshP();
 check("La pista de hielo empieza bien", G.state === "playing" && G.level.battle && G.players.length === 3 && G.players.every((p) => p.inv.weapon));
 G.openTitle();
 check("Al volver a la portada se sale de la batalla", G.battle === null && G.state === "title");
+
+// --- Objetos que aparecen, arenas nuevas y Caza de gemas ---------------------------------------------
+console.log("\nArenas y Caza de gemas");
+G.openTitle();
+while (G.mainIndex !== battleAt) tap("ArrowDown");
+tap("Enter"); while (G.arenaIndex !== 0) tap("ArrowLeft");
+tap("Enter"); refreshP();
+const freeItems = () => G.items.filter((it) => !it.taken).length;
+for (const it of G.items) it.taken = true; // ya se agarraron los del principio
+run(560);
+check("En batalla, al rato aparece un objeto nuevo en un punto de la arena", freeItems() === 1, `${freeItems()}`);
+// Las arenas nuevas cargan con su mecánica.
+G.openTitle();
+while (G.mainIndex !== battleAt) tap("ArrowDown");
+tap("Enter"); while (G.arenaIndex !== 2) tap("ArrowRight");
+check("Tercera arena: las islas del viento (con ráfagas)", G.level.name === "Las islas del viento" && !!G.gust);
+tap("ArrowRight");
+check("Cuarta arena: el taller de la tormenta (metal, truenos y lluvia)", G.level.name === "El taller de la tormenta" && !!G.thunder && !!G.rain);
+tap("ArrowRight");
+check("Las arenas dan la vuelta", G.arenaIndex === 0);
+// Caza de gemas (en la primera arena).
+tap("ArrowDown");
+tap("Enter"); refreshP();
+check("↓ cambia al modo Caza de gemas y empieza con dos minutos", G.state === "playing" && G.battle.mode === "gems" && G.battle.timeLeft > 7100, `${G.battle?.mode} ${G.battle?.timeLeft}`);
+run(40);
+check("Aparecen gemas doradas en la arena", G.battle.gems.length >= 1, `${G.battle.gems.length}`);
+{ const g = G.battle.gems[0]; place(water, g.c, g.r); }
+run(3);
+check("Gota agarra una", G.battle.scores[G.players.indexOf(water)] === 1);
+// Un disparo de Chispa le hace soltar la gema (no le quita vida).
+place(fire, 8, 14); place(water, 12, 14); run(5);
+hold([keysOf(fire).r], 2);
+const gemsOnField = G.battle.gems.length;
+tapKey(keysOf(fire).fire); run(30);
+check("Un disparo de Chispa le hace soltar la gema a Gota (sin quitarle vida)", G.battle.scores[G.players.indexOf(water)] === 0 && water.hearts === 3 && G.battle.gems.length >= gemsOnField, `${G.battle.scores.join()} ♥${water.hearts}`);
+// Caer en un charco ajeno: suelta una gema y reaparece en su inicio.
+G.battle.scores[G.players.indexOf(acid)] = 2;
+place(acid, 5, 16); run(10);
+check("Acidito cae en la lava: suelta una gema y queda fuera un momento", !acid.alive && G.battle.scores[G.players.indexOf(acid)] === 1);
+run(120);
+check("…y reaparece en su inicio", acid.alive && Math.abs(center(acid) / 32 - 37.5) < 1.5, tile(acid));
+// Se acaba el tiempo: gana quien tenga más.
+G.battle.scores = [4, 1, 3]; G.battle.timeLeft = 5;
+run(10);
+check("Al acabarse el tiempo, gana quien tenga más gemas", G.state === "won" && G.battle.over, G.state);
+tapKey("Enter"); run(2);
+check("ENTER: revancha de la Caza de gemas desde cero", G.state === "playing" && G.battle.mode === "gems" && G.battle.scores.every((n) => n === 0) && G.battle.timeLeft > 7000);
+G.openTitle();
 
 // --- Código de progreso --------------------------------------------------------
 console.log("\nCódigo de progreso");
