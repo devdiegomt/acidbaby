@@ -134,7 +134,7 @@
 
   // Avisos de novedades: salen en la portada, en el menú de niveles y en la pausa.
   // Para cambiarlos (o quitarlos), basta con editar esta lista.
-  const NEWS = ["¡Nuevo! Modo batalla: todos contra todos", "Y el desafío final de la Temporada 3"];
+  const NEWS = ["¡Nuevo! Caza de gemas y dos arenas más", "Modo batalla: todos contra todos"];
 
   // Jefe del Mundo 3 (Temporada 2): la Sombra de la mina. Flota hacia Gota o Acidito atravesando
   // las paredes; si se queda un rato a la luz de una antorcha encendida se quema (un golpe), apaga
@@ -473,6 +473,26 @@
   const ARENAS = typeof BATTLE_ARENAS !== "undefined" ? BATTLE_ARENAS.map((a) => ({ ...a, battle: true })) : [];
   const BATTLE_WINS = 3; // rondas que hay que ganar
   const ROUND_END_FRAMES = 150; // pausa al acabar una ronda
+  const SPOT_TILE = "✦"; // en las arenas: donde aparecen objetos y gemas
+  const BATTLE_ITEM_RATE = 540; // cada cuánto aparece un objeto en una arena
+  const BATTLE_MAX_ITEMS = 3;
+  // Caza de gemas: dos minutos; gana quien junte más gemas doradas.
+  const GEM_HUNT_FRAMES = 2 * 60 * 60;
+  const GEM_HUNT_RATE = 70; // cada cuánto aparece una gema
+  const GEM_HUNT_MAX = 4; // gemas a la vez en la arena
+  const GEM_HUNT_RESPAWN = 110; // frames fuera tras caer en un charco ajeno
+  const BATTLE_MODES = [
+    { id: "battle", name: "Batalla", rules: [
+      "Cada uno empieza con su orbe: los disparos les quitan vidas a los rivales.",
+      "Tu charco es tu refugio; caer en el de otro te saca de la ronda.",
+      `Gana la ronda el último en pie y la batalla, el primero en ganar ${3} rondas.`,
+    ] },
+    { id: "gems", name: "Caza de gemas", rules: [
+      "Dos minutos para juntar gemas doradas: aparecen por toda la arena.",
+      "Un disparo hace que el rival suelte una gema; caer en un charco ajeno, también.",
+      "Gana quien tenga más gemas cuando se acabe el tiempo.",
+    ] },
+  ];
   const allMaps = [...SEASONS.flatMap((s) => s.levels.flatMap((lv) => (lv.rooms ? lv.rooms.map((r) => r.map) : [lv.map]))), ...ARENAS.map((a) => a.map)];
   const VIEW_COLS = Math.max(...allMaps.map((m) => m[0].length));
   const VIEW_ROWS = Math.max(...allMaps.map((m) => m.length));
@@ -870,6 +890,8 @@
   // Batalla en curso (null fuera del modo batalla): arena, puntos de cada uno, ronda y fin de ronda.
   let battle = null;
   let arenaIndex = 0; // arena marcada en el menú de batalla
+  let modeIndex = 0; // modo marcado en el menú de batalla (0 batalla, 1 caza de gemas)
+  let spots = []; // puntos de la arena donde aparecen objetos y gemas: { c, r }
   let endingPage = 0; // 0: la tabla de la temporada; 1: los créditos (si la temporada los trae)
   let creditsStart = 0;
   let levelFrames = 0;
@@ -972,6 +994,7 @@
     geysers = [];
     clouds = [];
     stormClouds = [];
+    spots = [];
     rocks = [];
     waves = [];
     shake = 0;
@@ -1004,6 +1027,10 @@
       for (let c = 0; c < grid[r].length; c++) {
         const t = grid[r][c];
         if (t === "#" || t === " " || t === ICE_FLOOR_TILE || t === METAL_TILE) continue;
+        if (t === SPOT_TILE) {
+          spots.push({ c, r }); // se queda en el mapa (no es sólido ni se ve)
+          continue;
+        }
         if (t === STORMCLOUD_TILE) {
           stormClouds.push({ c, r }); // se queda en el mapa (no es sólido)
           continue;
@@ -1286,7 +1313,7 @@
 
   function restartLevel() {
     if (battle) {
-      startBattle(battle.arena);
+      startBattle(battle.arena, battle.mode);
       return;
     }
     loadLevelData(levelData(testLevel || seasonLevels()[levelIndex]));
@@ -1298,24 +1325,115 @@
   // les quitan vidas a los rivales y caer en un charco ajeno saca de la ronda. Gana la ronda el
   // último en pie y la batalla, el primero en ganar BATTLE_WINS rondas.
   // ---------------------------------------------------------------------------
-  function startBattle(i) {
+  function startBattle(i, mode = "battle") {
     testLevel = null;
-    battle = { arena: i, scores: CHARACTERS.map(() => 0), round: 1, roundEnd: 0, roundWinner: -1, over: false };
+    battle = {
+      arena: i,
+      mode,
+      scores: CHARACTERS.map(() => 0),
+      round: 1,
+      roundEnd: 0,
+      roundWinner: -1,
+      over: false,
+      seed: 12345 + i * 977, // sorteo de objetos y gemas: igual en los tres PCs
+      itemTimer: BATTLE_ITEM_RATE,
+      timeLeft: mode === "gems" ? GEM_HUNT_FRAMES : 0,
+      gems: [], // gemas doradas en la arena: { c, r }
+      gemTimer: 30,
+    };
     loadBattleRound();
+  }
+
+  // Número al azar 0..n-1, el mismo en los tres PCs (la semilla va en el estado de la batalla).
+  function battleRand(n) {
+    battle.seed = (Math.imul(battle.seed, 1103515245) + 12345) >>> 0;
+    return (battle.seed >>> 16) % n;
+  }
+
+  // Un punto libre de la arena (sin objeto ni gema), o null.
+  function freeSpot() {
+    const free = spots.filter((sp) => !items.some((it) => !it.taken && it.c === sp.c && it.r === sp.r) && !battle.gems.some((g) => g.c === sp.c && g.r === sp.r));
+    return free.length ? free[battleRand(free.length)] : null;
+  }
+
+  // Caza de gemas: pierde una gema (si tiene) y la gema vuelve a aparecer en otro sitio.
+  function loseGem(p) {
+    const i = players.indexOf(p);
+    if (battle.scores[i] <= 0) return;
+    battle.scores[i]--;
+    const sp = freeSpot();
+    if (sp) battle.gems.push({ c: sp.c, r: sp.r });
+    burst(p.x + p.w / 2, p.y, ["#ffe08a", "#fff3c4", "#ffffff"], 14);
   }
 
   function loadBattleRound() {
     loadLevelData(ARENAS[battle.arena]);
-    for (const p of players) p.inv.weapon = true;
+    for (const p of players) {
+      p.inv.weapon = true;
+      p.home = { x: p.x, y: p.y }; // en la Caza de gemas se reaparece aquí
+    }
     battle.roundEnd = 0;
     battle.roundWinner = -1;
     if (battle.round > 1) levelFrames = HINT_FRAMES; // el consejo de la arena, solo en la primera ronda
     state = "playing";
-    toast = { text: `Ronda ${battle.round}: ¡a pelear!`, frames: TOAST_FRAMES / 2 };
+    toast = { text: battle.mode === "gems" ? "¡A cazar gemas! Dos minutos" : `Ronda ${battle.round}: ¡a pelear!`, frames: TOAST_FRAMES / 2 };
+  }
+
+  // De vez en cuando aparece un objeto (corazón, escudo o botas) en un punto libre de la arena.
+  function spawnBattleItems() {
+    if (!spots.length || --battle.itemTimer > 0) return;
+    battle.itemTimer = BATTLE_ITEM_RATE;
+    if (items.filter((it) => !it.taken).length >= BATTLE_MAX_ITEMS) return;
+    const sp = freeSpot();
+    if (!sp) return;
+    const kinds = battle.mode === "gems" ? ["shield", "boots"] : ["heart", "shield", "boots"];
+    items = items.filter((it) => !it.taken);
+    items.push({ c: sp.c, r: sp.r, type: kinds[battleRand(kinds.length)], taken: false });
+    burst(sp.c * T + T / 2, sp.r * T + T / 2, ["#ffe08a", "#ffffff"], 10);
+  }
+
+  // Caza de gemas: el reloj, las gemas que aparecen, quién las agarra y los que reaparecen.
+  function updateGemHunt() {
+    if (--battle.timeLeft <= 0) {
+      battle.timeLeft = 0;
+      battle.over = true;
+      state = "won";
+      sound.play("win");
+      return;
+    }
+    if (--battle.gemTimer <= 0) {
+      battle.gemTimer = GEM_HUNT_RATE;
+      if (battle.gems.length < GEM_HUNT_MAX) {
+        const sp = freeSpot();
+        if (sp) battle.gems.push({ c: sp.c, r: sp.r });
+      }
+    }
+    for (const p of players) {
+      if (!p.alive) {
+        if (--p.respawn <= 0) {
+          Object.assign(p, { alive: true, x: p.home.x, y: p.home.y, vx: 0, vy: 0, remX: 0, remY: 0, hurt: HURT_FRAMES });
+          burst(p.x + p.w / 2, p.y + p.h / 2, ["#ffe08a", "#ffffff", p.ch.color], 16);
+          sound.play("respawn");
+        }
+        continue;
+      }
+      const g = battle.gems.find((gm) => intersects(gm.c * T + 6, gm.r * T + 6, T - 12, T - 12, p));
+      if (g) {
+        battle.gems.splice(battle.gems.indexOf(g), 1);
+        battle.scores[players.indexOf(p)]++;
+        burst(g.c * T + T / 2, g.r * T + T / 2, ["#ffe08a", "#fff3c4", "#ffffff"], 16);
+        sound.play("gem");
+      }
+    }
   }
 
   // Cada frame: ¿queda uno solo (o nadie)? Fin de la ronda; al rato, la siguiente o el final.
   function updateBattle() {
+    spawnBattleItems();
+    if (battle.mode === "gems") {
+      updateGemHunt();
+      return;
+    }
     if (!battle.roundEnd) {
       const alive = players.filter((p) => p.alive);
       if (alive.length > 1) return;
@@ -1346,10 +1464,18 @@
   }
 
   function arenaButtonRect(i) {
-    const w = 300;
-    const gap = 24;
-    const total = ARENAS.length * w + (ARENAS.length - 1) * gap;
-    return { x: W / 2 - total / 2 + i * (w + gap), y: H / 2 - 10, w, h: 90 };
+    const perRow = Math.min(ARENAS.length, 4);
+    const w = Math.min(230, (Math.min(W, 1100) - 80 - (perRow - 1) * 18) / perRow);
+    const gap = 18;
+    const total = perRow * w + (perRow - 1) * gap;
+    return { x: W / 2 - total / 2 + (i % perRow) * (w + gap), y: H / 2 + 20 + Math.floor(i / perRow) * 96, w, h: 80 };
+  }
+
+  function modeTabRect(i) {
+    const w = 220;
+    const gap = 16;
+    const total = BATTLE_MODES.length * w + (BATTLE_MODES.length - 1) * gap;
+    return { x: W / 2 - total / 2 + i * (w + gap), y: 120, w, h: 40 };
   }
 
   function updateBattleMenu() {
@@ -1363,12 +1489,19 @@
       sound.play("move");
       loadLevelData(ARENAS[arenaIndex]);
     }
+    // ↑ ↓ (o clic en las pestañas) cambian de modo.
+    const pointedMode = pointedItem(BATTLE_MODES.length, modeTabRect);
+    if (menuKey("up") || menuKey("down") || (clicked && pointedMode !== null && pointedMode !== modeIndex)) {
+      modeIndex = clicked && pointedMode !== null ? pointedMode : (modeIndex + 1) % BATTLE_MODES.length;
+      sound.play("move");
+    }
+    const mode = BATTLE_MODES[modeIndex].id;
     if (menuKey("ok") || (clicked && pointed !== null)) {
       sound.play("select");
       if (net.active) {
-        net.send?.({ t: "start", battle: arenaIndex });
-        netStartBattle(arenaIndex);
-      } else startBattle(arenaIndex);
+        net.send?.({ t: "start", battle: arenaIndex, mode });
+        netStartBattle(arenaIndex, mode);
+      } else startBattle(arenaIndex, mode);
     } else if (menuKey("back")) {
       battle = null;
       openTitle();
@@ -2277,6 +2410,16 @@
   }
 
   function killPlayer(p, message, colors) {
+    if (battle?.mode === "gems") {
+      // En la Caza de gemas nadie queda fuera: suelta una gema y reaparece en su inicio.
+      p.alive = false;
+      p.respawn = GEM_HUNT_RESPAWN;
+      p.hearts = MAX_HEARTS;
+      burst(p.x + p.w / 2, p.y + p.h / 2, [...colors, p.ch.color, "#d8d8d8"], 45);
+      sound.play("death");
+      loseGem(p);
+      return;
+    }
     if (battle) {
       // En batalla, quien cae queda fuera de la ronda; los demás siguen.
       p.alive = false;
@@ -2309,6 +2452,15 @@
       p.vy = -KNOCKBACK * 0.6;
       burst(p.x + p.w / 2, p.y + p.h / 2, ["#7fd4ff", "#ffffff"], 14);
       sound.play("shield");
+      return;
+    }
+    if (battle?.mode === "gems") {
+      // En la Caza de gemas un golpe no quita vida: hace soltar una gema.
+      loseGem(p);
+      p.hurt = HURT_FRAMES;
+      p.vx = away * KNOCKBACK;
+      p.vy = -KNOCKBACK;
+      sound.play("hurt");
       return;
     }
     p.hearts--;
@@ -4750,13 +4902,13 @@
     [levelFrames, STATE_CODE[state] || 0, tide ? tide.y : 0, gems.filter((g) => g.taken).length].forEach(add);
     for (const b of [boss, golem, hydra, shade, crab, automaton, yeti, storm, nimbus, colossus]) if (b) [b.x || 0, b.y || 0, b.hits || b.hp || 0].forEach(add);
     add(roomIndex);
-    if (battle) [battle.round, battle.roundEnd, ...battle.scores].forEach(add);
+    if (battle) [battle.round, battle.roundEnd, battle.seed, battle.timeLeft, battle.gems.length, ...battle.scores].forEach(add);
     return h;
   }
 
   // Empieza (o reempieza) un nivel en red: todos a la vez, desde el frame 0.
-  function netStartBattle(i) {
-    startBattle(i);
+  function netStartBattle(i, mode) {
+    startBattle(i, mode || "battle");
     netResetClock();
   }
 
@@ -4832,7 +4984,7 @@
   function netReceive(msg) {
     if (!net.active) return;
     if (msg.t === "in") netInput(msg.slot, msg.f, msg.b);
-    else if (msg.t === "start" && msg.battle !== undefined) netStartBattle(msg.battle);
+    else if (msg.t === "start" && msg.battle !== undefined) netStartBattle(msg.battle, msg.mode);
     else if (msg.t === "start") netStartLevel(msg.season, msg.level);
     else if (msg.t === "menu") state = "netwait";
     else if (msg.t === "hash" && net.host) {
@@ -4876,7 +5028,7 @@
   function fullState() {
     return {
       level: { season: seasonIndex, index: levelIndex, room: roomIndex },
-      battle: battle ? { ...battle, scores: [...battle.scores] } : null,
+      battle: battle ? structuredClone(battle) : null,
       world: packWorld(liveState()),
       checkpoint: checkpoint ? packWorld(checkpoint) : null,
       shots: shots.map((x) => ({ ...x, owner: players.indexOf(x.owner) })),
@@ -4888,7 +5040,7 @@
   function applyFullState(s) {
     if (s.battle) {
       if (!battle || battle.arena !== s.battle.arena || !level?.battle) loadLevelData(ARENAS[s.battle.arena]);
-      battle = { ...s.battle, scores: [...s.battle.scores] };
+      battle = structuredClone(s.battle);
     } else if (battle || level?.battle) {
       battle = null;
       level = null; // fuerza a cargar el nivel de la aventura
@@ -5005,8 +5157,8 @@
       // Batalla terminada en red: el anfitrión elige revancha (ENTER) u otra arena (ESC).
       if (net.host && (menuKey("ok") || clicked)) {
         sound.play("select");
-        net.send?.({ t: "start", battle: battle.arena });
-        netStartBattle(battle.arena);
+        net.send?.({ t: "start", battle: battle.arena, mode: battle.mode });
+        netStartBattle(battle.arena, battle.mode);
       } else if (net.host && menuKey("back")) {
         net.send?.({ t: "menu" });
         openBattleMenu();
@@ -5014,7 +5166,7 @@
     } else if (state === "won" && battle) {
       if (menuKey("ok") || clicked) {
         sound.play("select");
-        startBattle(battle.arena);
+        startBattle(battle.arena, battle.mode);
       } else if (menuKey("back")) openBattleMenu();
     } else if (state === "won" && net.active) {
       // En red, solo el anfitrión decide: siguiente nivel (para todos) o volver a elegir.
@@ -7396,16 +7548,21 @@
   // ---------------------------------------------------------------------------
   // Arriba: arena y ronda; en el medio, los puntos de cada uno; a la derecha, sus vidas.
   function drawBattleHud() {
-    text(`Batalla · ${level.name} · Ronda ${battle.round}`, 12, T / 2, 15, "#f3e6c8", "left");
-    let x = W / 2 - 150;
+    const gemsMode = battle.mode === "gems";
+    text(gemsMode ? `Caza de gemas · ${level.name}` : `Batalla · ${level.name} · Ronda ${battle.round}`, 12, T / 2, 15, "#f3e6c8", "left");
+    if (gemsMode) {
+      const urgent = battle.timeLeft < 15 * 60;
+      text(`⏱ ${formatTime(battle.timeLeft)}`, W / 2 - 250, T / 2, 17, urgent && Math.floor(tick / 15) % 2 ? "#ff6b6b" : "#ffe9b8");
+    }
+    let x = W / 2 - (gemsMode ? 110 : 150);
     CHARACTERS.forEach((ch, i) => {
       const p = players.find((q) => q.ch === ch);
       ctx.globalAlpha = p?.alive === false ? 0.45 : 1;
-      text(`${ch.name} ${battle.scores[i]}`, x + i * 100, T / 2, 16, ch.color);
+      text(`${ch.name} ${gemsMode ? "◆ " : ""}${battle.scores[i]}`, x + i * 100, T / 2, 16, ch.color);
       ctx.globalAlpha = 1;
     });
     x = W - 14;
-    for (const p of [...players].reverse()) {
+    for (const p of gemsMode ? [] : [...players].reverse()) {
       for (let k = MAX_HEARTS - 1; k >= 0; k--) {
         ctx.globalAlpha = p.alive ? 1 : 0.3;
         text(k < p.hearts && p.alive ? "♥" : "♡", x - 8, T / 2, 15, p.ch.color);
@@ -7430,17 +7587,38 @@
     ctx.restore();
   }
 
+  // Caza de gemas: las gemas doradas que hay en la arena.
+  function drawHuntGems(t) {
+    if (!battle?.gems?.length) return;
+    for (const g of battle.gems) {
+      const cx = g.c * T + T / 2;
+      const cy = g.r * T + T / 2 + Math.sin(t * 4 + g.c) * 3;
+      ctx.save();
+      ctx.shadowColor = "#ffe08a";
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = "#ffd23f";
+      gemPath(cx, cy, 9);
+      ctx.fill();
+      ctx.fillStyle = "#fff3c4";
+      gemPath(cx - 2, cy - 2, 3.5);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   // Fin de la batalla: el campeón y los puntos.
   function drawBattleWon(t) {
     dim(0.6);
+    const gemsMode = battle.mode === "gems";
     const best = Math.max(...battle.scores);
-    const i = battle.scores.indexOf(best);
-    const ch = CHARACTERS[i];
+    const winners = CHARACTERS.filter((_, k) => battle.scores[k] === best);
+    const ch = winners[0];
     ctx.globalAlpha = 0.85 + Math.sin(t * 3) * 0.15;
-    text(`¡${ch.name} gana la batalla!`, W / 2, H / 2 - 70, 46, ch.color);
+    if (winners.length > 1) text(`¡Empate entre ${winners.map((w) => w.name).join(" y ")}!`, W / 2, H / 2 - 70, 40, "#ffe9b8");
+    else text(gemsMode ? `¡${ch.name} gana la Caza de gemas!` : `¡${ch.name} gana la batalla!`, W / 2, H / 2 - 70, gemsMode ? 40 : 46, ch.color);
     ctx.globalAlpha = 1;
-    text(battle.scores.map((n, k) => `${CHARACTERS[k].name} ${n}`).join("   ·   "), W / 2, H / 2 - 18, 22, "#d9c9a6", "center", "normal");
-    text(`${battle.round} rondas en «${ARENAS[battle.arena].name}»`, W / 2, H / 2 + 14, 16, "#9c8d70", "center", "normal");
+    text(battle.scores.map((n, k) => `${CHARACTERS[k].name} ${gemsMode ? "◆ " : ""}${n}`).join("   ·   "), W / 2, H / 2 - 18, 22, "#d9c9a6", "center", "normal");
+    text(gemsMode ? `Dos minutos en «${ARENAS[battle.arena].name}»` : `${battle.round} rondas en «${ARENAS[battle.arena].name}»`, W / 2, H / 2 + 14, 16, "#9c8d70", "center", "normal");
     if (net.active && !net.host) {
       text(`Esperando a ${net.names[0]} (anfitrión)…`, W / 2, H / 2 + 70, 20, "#d9c9a6", "center", "normal");
       return;
@@ -7454,13 +7632,19 @@
   // Menú de batalla: las reglas y las arenas para elegir.
   function drawBattleMenu(t) {
     dim(0.6);
-    text("Batalla: todos contra todos", W / 2, 90, 38, "#ffe9b8");
-    const rules = [
-      "Cada uno empieza con su orbe: los disparos les quitan vidas a los rivales.",
-      "Tu charco es tu refugio; caer en el de otro te saca de la ronda.",
-      `Gana la ronda el último en pie y la batalla, el primero en ganar ${BATTLE_WINS} rondas.`,
-    ];
-    rules.forEach((r, i) => text(r, W / 2, 140 + i * 26, 16, "#d9c9a6", "center", "normal"));
+    text("Todos contra todos", W / 2, 80, 36, "#ffe9b8");
+    BATTLE_MODES.forEach((m, i) => {
+      const r = modeTabRect(i);
+      const sel = i === modeIndex;
+      ctx.fillStyle = sel ? "rgba(255,224,138,0.25)" : "rgba(0,0,0,0.5)";
+      roundRectPath(ctx, r.x, r.y, r.w, r.h, 10);
+      ctx.fill();
+      ctx.strokeStyle = sel ? "#ffe08a" : "rgba(255,255,255,0.15)";
+      ctx.lineWidth = sel ? 2 : 1;
+      ctx.stroke();
+      text(m.name, r.x + r.w / 2, r.y + r.h / 2, 18, sel ? "#ffe9b8" : "#9c8d70");
+    });
+    BATTLE_MODES[modeIndex].rules.forEach((r, i) => text(r, W / 2, 190 + i * 24, 15, "#d9c9a6", "center", "normal"));
     ARENAS.forEach((a, i) => {
       const r = arenaButtonRect(i);
       const sel = i === arenaIndex;
@@ -7474,9 +7658,9 @@
       text(`Arena ${i + 1}`, r.x + r.w / 2, r.y + 62, 14, "#9c8d70", "center", "normal");
     });
     ctx.globalAlpha = 0.6 + Math.sin(t * 4) * 0.4;
-    text(net.active ? "ENTER: empezar la batalla para los tres" : "ENTER: empezar la batalla", W / 2, H - 70, 20, "#ffffff");
+    text(net.active ? "ENTER: empezar para los tres" : "ENTER: empezar", W / 2, H - 70, 20, "#ffffff");
     ctx.globalAlpha = 1;
-    text("← →: elegir arena · ESC: volver", W / 2, H - 42, 14, "#9c8d70", "center", "normal");
+    text("↑ ↓: modo · ← →: arena · ESC: volver", W / 2, H - 42, 14, "#9c8d70", "center", "normal");
   }
 
   // Invitado en red, esperando a que el anfitrión elija nivel.
@@ -8975,6 +9159,7 @@
     drawPortals(t);
     drawGems(t);
     drawItems(t);
+    drawHuntGems(t);
     drawBoxes(t);
     drawEnemies(t);
     drawBoss(t);

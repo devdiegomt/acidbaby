@@ -216,6 +216,17 @@ step(220);
 settle();
 check("La ronda la gana Chispa en los tres y empieza la segunda para todos", games.every((g) => g.G.battle.scores.join() === "1,0,0" && g.G.battle.round === 2) && sameWorld(), games.map((g) => g.G.battle.scores.join() + "/" + g.G.battle.round).join(" | "));
 
+// Caza de gemas en red: las gemas aparecen en el mismo sitio en los tres PCs.
+for (const g of games) g.J.net.receive({ t: "start", battle: 3, mode: "gems" });
+step(150);
+settle();
+check("La Caza de gemas empieza para los tres y las gemas salen en los mismos sitios", games.every((g) => g.G.battle?.mode === "gems" && g.G.battle.gems.length > 0) && games.every((g) => JSON.stringify(g.G.battle.gems) === JSON.stringify(host.G.battle.gems)) && sameWorld(), JSON.stringify(host.G.battle.gems));
+const syncGems = g2.J.net.syncs;
+g2.G.battle.gems.pop();
+step(100);
+settle();
+check("Si un PC se desincroniza en la Caza de gemas, se corrige", g2.J.net.syncs > syncGems && JSON.stringify(g2.G.battle.gems) === JSON.stringify(host.G.battle.gems) && sameWorld(), `${g2.J.net.syncs}`);
+
 // Si alguien se va, la partida termina con un aviso.
 for (const g of games) g.J.net.end("Gota se desconectó");
 check("Al desconectarse, todos vuelven a la portada", games.every((g) => g.G.state === "title" && !g.J.net.active));
