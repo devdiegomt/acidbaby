@@ -134,7 +134,7 @@
 
   // Avisos de novedades: salen en la portada, en el menú de niveles y en la pausa.
   // Para cambiarlos (o quitarlos), basta con editar esta lista.
-  const NEWS = ["¡Nuevo! Caza de gemas y dos arenas más", "Modo batalla: todos contra todos"];
+  const NEWS = ["¡Nuevo! ¿Tienes recomendaciones? Cuéntennos", "Caza de gemas y dos arenas más"];
 
   // Jefe del Mundo 3 (Temporada 2): la Sombra de la mina. Flota hacia Gota o Acidito atravesando
   // las paredes; si se queda un rato a la luz de una antorcha encendida se quema (un golpe), apaga
@@ -361,7 +361,7 @@
     };
   }
 
-  const overlayOpen = () => !!(globalThis.Online?.isOpen || globalThis.Progreso?.isOpen);
+  const overlayOpen = () => !!(globalThis.Online?.isOpen || globalThis.Progreso?.isOpen || globalThis.Recomendaciones?.isOpen);
   // Una tecla que se aprieta: del teclado o de los botones táctiles (tactil.js, con Juego.input).
   function keyDown(code, repeat = false) {
     if (!repeat) pressed.add(code);
@@ -4537,6 +4537,7 @@
     ...(checkpoint ? ["Volver a la bandera"] : []),
     "Reiniciar nivel",
     testLevel ? "Volver al editor" : "Elegir nivel",
+    ...(globalThis.Recomendaciones && !testLevel ? ["¿Tienes recomendaciones?"] : []),
     "Sonido",
   ];
 
@@ -4583,6 +4584,7 @@
           ...(globalThis.Online ? [["online", touchScreen() ? "Jugar online (cada uno en su celular o PC)" : "Jugar online (cada uno en su PC)"]] : []),
           ...(globalThis.Progreso ? [["progress", "Guardar o cargar progreso"]] : []),
           ["help", "Cómo se juega"],
+          ...(globalThis.Recomendaciones ? [["ideas", "¿Tienes recomendaciones?"]] : []),
           ["sound"],
           ...(fullscreen ? [["fullscreen"]] : []),
           ...(globalThis.Editor ? [["editor", "Editor de niveles"]] : []),
@@ -4598,7 +4600,8 @@
   }
   function mainItemRect(i) {
     // Con muchas opciones, más juntas para que quepan.
-    const step = mainItems().length > 7 ? 39 : 45;
+    const n = mainItems().length;
+    const step = n > 8 ? 35 : n > 7 ? 39 : 45;
     return { x: W / 2 - 180, y: 208 + i * step, w: 360, h: step - 6 };
   }
 
@@ -4662,6 +4665,7 @@
     if (id === "battle") openBattleMenu();
     else if (id === "online") globalThis.Online?.open();
     else if (id === "progress") globalThis.Progreso?.open();
+    else if (id === "ideas") globalThis.Recomendaciones?.open();
     else if (id === "help") state = "help";
     else if (id === "sound") sound.toggleMute();
     else if (id === "fullscreen") toggleFullscreen();
@@ -4785,6 +4789,7 @@
       else if (choice === "Reiniciar nivel") restartLevel();
       else if (choice === "Elegir nivel") (battle ? openBattleMenu() : openLevelMenu());
       else if (choice === "Volver al editor") backToEditor();
+      else if (choice === "¿Tienes recomendaciones?") globalThis.Recomendaciones?.open();
       else sound.toggleMute();
       sound.play("select");
     }
@@ -5276,6 +5281,16 @@
     input: {
       down: (code) => keyDown(code),
       up: (code) => held.delete(code),
+    },
+    // Dónde está el jugador, para acompañar una recomendación (recomendaciones.js).
+    context() {
+      const ctx = { pantalla: state, dispositivo: touchScreen() ? "táctil" : "teclado", online: net.active ? "sí" : "no" };
+      if (battle) Object.assign(ctx, { modo: battle.mode === "gems" ? "Caza de gemas" : "Batalla", arena: ARENAS[battle.arena]?.name || "" });
+      else if (level && !testLevel && state !== "title") {
+        Object.assign(ctx, { temporada: season().name, nivel: `${levelNumber(levelIndex)} ${level.name}` });
+        if (level.base) ctx.sala = `${roomIndex + 1} ${level.roomName}`;
+      }
+      return ctx;
     },
     // Código de progreso (progreso.js lo enseña y lo carga)
     progress: { code: progressCode, load: loadProgressCode, summary: progressSummary },

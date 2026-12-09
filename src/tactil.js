@@ -112,7 +112,7 @@
   let last = "";
   function render() {
     const online = !!juego.net?.active;
-    const hidden = !PLAYING.has(juego.state) || globalThis.Online?.isOpen || globalThis.Progreso?.isOpen;
+    const hidden = !PLAYING.has(juego.state) || globalThis.Online?.isOpen || globalThis.Progreso?.isOpen || globalThis.Recomendaciones?.isOpen;
     const mine = online ? (globalThis.Online?.room?.role === "host" ? 0 : globalThis.Online?.room?.slot ?? 0) : who;
     const key = `${hidden}|${online}|${mine}`;
     if (key === last) return;

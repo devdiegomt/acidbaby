@@ -3894,6 +3894,10 @@ tap("Enter"); refreshP();
 check("La pista de hielo empieza bien", G.state === "playing" && G.level.battle && G.players.length === 3 && G.players.every((p) => p.inv.weapon));
 G.openTitle();
 check("Al volver a la portada se sale de la batalla", G.battle === null && G.state === "title");
+// Lo que acompaña a una recomendación: dónde estaba el jugador.
+G.setLevel(18, 2); run(1);
+{ const ctx = J.context(); check("Una recomendación lleva dónde estaba (temporada, nivel, sala)", ctx.pantalla === "playing" && ctx.temporada === "Temporada 3" && /desafío final/.test(ctx.nivel) && /Gólem/.test(ctx.sala), JSON.stringify(ctx)); }
+G.openTitle();
 
 // --- Objetos que aparecen, arenas nuevas y Caza de gemas ---------------------------------------------
 console.log("\nArenas y Caza de gemas");
