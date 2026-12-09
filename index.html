@@ -206,6 +206,17 @@
     .overlay-panel .summary { color: #d9c9a6; margin: 8px 0; }
     .overlay-panel .label { color: #d9c9a6; margin: 14px 0 4px; }
     #progress-panel .row { margin-top: 8px; }
+    /* Panel de recomendaciones (recomendaciones.js) */
+    #ideas-panel .topics { display: flex; flex-wrap: wrap; gap: 6px; }
+    #ideas-panel .topics button { padding: 5px 10px; font-size: 13px; }
+    #ideas-panel .topics button.on { background: #ffe08a; color: #1a150f; border-color: #ffe08a; font-weight: 700; }
+    #ideas-panel textarea { color: #f3e6c8; font: 14px "Segoe UI", system-ui, sans-serif; word-break: normal; }
+    #ideas-panel input { font: 14px "Segoe UI", system-ui, sans-serif; letter-spacing: normal; text-transform: none; width: 100%; box-sizing: border-box; }
+    #ideas-panel input.trap { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+    #ideas-panel .count { margin: 2px 0 0; text-align: right; font-size: 12px; color: #9c8d70; }
+    #ideas-panel .row { margin-top: 12px; }
+    #ideas-panel .status { min-height: 18px; color: #ffb38a; }
+    #ideas-panel .status.ok { color: #9dff8a; }
     /* Controles táctiles (tactil.js) */
     #touch-pad { position: fixed; inset: 0; pointer-events: none; z-index: 5; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     #touch-pad[hidden], #touch-pad [hidden] { display: none !important; }
@@ -253,6 +264,7 @@
   <script src="src/game.js"></script>
   <script src="src/online.js"></script>
   <script src="src/progreso.js"></script>
+  <script src="src/recomendaciones.js"></script>
   <script src="src/tactil.js"></script>
 </body>
 </html>
